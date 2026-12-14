@@ -414,7 +414,21 @@ export default function App() {
           </div>
         )}
 
+        
         {activeTab === "studio" && (
+          <div className="mb-6">
+            <MultimodalEngine
+              products={dashboard?.products || []}
+              selectedProduct={selectedProduct}
+              onSelectProduct={(val) => setSelectedProduct(val)}
+              authFetch={authFetch}
+              onGenerated={() => {
+                if (typeof fetchAll === "function") fetchAll();
+              }}
+            />
+          </div>
+        )}
+{activeTab === "studio" && (
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
               <h3 className="font-semibold text-sm">Campaign Parameters</h3>

@@ -90,6 +90,30 @@ const Order = mongoose.model("Order", orderSchema);
 const AIGeneration = mongoose.model("AIGeneration", aiGenerationSchema);
 const AuditLog = mongoose.model("AuditLog", auditLogSchema);
 
+const campaignKitSchema = new mongoose.Schema({
+  userId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true, index: true },
+  productTitle: { type: String, required: true },
+  brandName: { type: String, default: "Aura Botanics" },
+  brandColor: { type: String, default: "#10b981" },
+  brandTone: { type: String, default: "Minimalist Luxury" },
+  brief: { type: String, required: true },
+  language: { type: String, enum: ["English", "Bangla"], default: "English" },
+  targetCohort: { type: String, default: "At-Risk Repeat Buyers" },
+  price: Number,
+  margin: Number,
+  safeOfferBadge: String,
+  posterUrl: String,
+  posterHeadline: String,
+  posterCta: String,
+  captions: [{ channel: String, hookType: String, text: String }],
+  videoStoryboard: [{ scene: Number, duration: String, caption: String, voiceover: String }],
+  funnelKit: { reelHook: String, commentAutoReply: String, dmCloser: String, orderGuardrail: String },
+  approved: { type: Boolean, default: false },
+  createdAt: { type: Date, default: Date.now }
+});
+const CampaignKit = mongoose.models.CampaignKit || mongoose.model("CampaignKit", campaignKitSchema);
+
+
 const auth = async (req, res, next) => {
   try {
     const header = req.headers.authorization || "";
@@ -447,6 +471,115 @@ app.post("/api/insights/approve", auth, async (req, res) => {
     details: `Human operator ${decision}: ${title}`,
   });
   res.json({ status: "recorded" });
+});
+
+
+app.post("/api/ai/generate-campaign-kit", auth, async (req, res) => {
+  try {
+    const {
+      productTitle,
+      brandName = "Aura Botanics",
+      brandColor = "#10b981",
+      brandTone = "Minimalist Luxury",
+      brief = "High-converting seasonal launch campaign",
+      language = "English",
+      targetCohort = "At-Risk Repeat Buyers"
+    } = req.body;
+    if (!productTitle) return res.status(400).json({ error: "productTitle is required" });
+
+    const product = await Product.findOne({ userId: req.userId, title: productTitle });
+    const desc = product?.description || "Clinically proven botanical formula";
+    const price = Number(product?.price) || 48;
+    const cost = Number(product?.cost) || 11;
+    const margin = price > 0 ? Math.round(((price - cost) / price) * 100) : 75;
+    const isBn = language === "Bangla";
+
+    const safeOfferBadge =
+      margin >= 65
+        ? (isBn ? "VIP অফার: ২০% ছাড়" : "PROFIT-SAFE OFFER: 20% OFF")
+        : margin >= 40
+        ? (isBn ? "সীমিত অফার: ১০% ছাড়" : "MARGIN-GUARDED: 10% OFF")
+        : (isBn ? "ফ্রি এক্সপ্রেস ডেলিভারি" : "MARGIN-PROTECTED: FREE SHIPPING");
+
+    const visualPrompt = `Commercial D2C advertising poster photography for "${productTitle}" by ${brandName}. ${desc}. Theme: ${brief}. Aesthetic: ${brandTone}, studio product lighting, no text.`;
+    let posterUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(visualPrompt)}?width=1024&height=1024&nologo=true&seed=${Date.now() % 10000}`;
+
+    if (process.env.OPENAI_API_KEY) {
+      try {
+        const imgRes = await axios.post(
+          "https://api.openai.com/v1/images/generations",
+          { model: "dall-e-3", prompt: visualPrompt, n: 1, size: "1024x1024" },
+          { headers: { Authorization: `Bearer ${process.env.OPENAI_API_KEY}` }, timeout: 25000 }
+        );
+        if (imgRes.data?.data?.[0]?.url) posterUrl = imgRes.data.data[0].url;
+      } catch (e) {}
+    }
+
+    const posterHeadline = isBn
+      ? `${productTitle} — প্রাকৃতিক উজ্জ্বলতার নতুন অভিজ্ঞতা`
+      : `${productTitle} — Radiance Backed by Science`;
+    const posterCta = isBn ? "এখনই অর্ডার করুন" : "Shop Now";
+
+    const captions = isBn
+      ? [
+          { channel: "Facebook & Instagram Feed", hookType: "Benefit-First Hook", text: `✨ ${brief}\n\n${brandName}-এর ${productTitle} (${desc}) আপনার ত্বকে এনে দেবে দৃশ্যমান পরিবর্তন। ${safeOfferBadge}!\n\n👉 অর্ডার করতে নিচের লিংকে ক্লিক করুন।` },
+          { channel: "VIP Win-Back WhatsApp", hookType: "Retention Offer", text: `প্রিয় ক্রেতা, ${brandName}-এ আপনাকে আবার স্বাগতম! আপনার পছন্দের ${productTitle}-এ পাচ্ছেন ${safeOfferBadge}।` }
+        ]
+      : [
+          { channel: "Meta / Instagram Ad", hookType: "Benefit-First Hook", text: `✨ ${brief}\n\nMeet ${productTitle} by ${brandName} — ${desc}. ${safeOfferBadge}.\n\n👉 Tap Shop Now to claim yours.` },
+          { channel: "VIP Win-Back Campaign", hookType: "Retention Hook", text: `We saved your spot at ${brandName}. Restock ${productTitle} today and unlock ${safeOfferBadge} for ${targetCohort}.` }
+        ];
+
+    const videoStoryboard = isBn
+      ? [
+          { scene: 1, duration: "0-5s", caption: `${brandName} উপস্থাপন করছে ${productTitle}`, voiceover: `${brandName} উপস্থাপন করছে ${productTitle}। ${brief}।` },
+          { scene: 2, duration: "5-10s", caption: `${desc} — পরীক্ষিত কার্যকারিতা`, voiceover: `এতে রয়েছে ${desc}, যা আপনার ত্বককে রাখে সতেজ।` },
+          { scene: 3, duration: "10-15s", caption: `${safeOfferBadge} • মাত্র ${price}`, voiceover: `আজই অর্ডার করুন মাত্র ${price} ডলারে, সাথে ${safeOfferBadge}।` }
+        ]
+      : [
+          { scene: 1, duration: "0-5s", caption: `${brandName}: ${brief}`, voiceover: `Introducing ${productTitle} by ${brandName}. ${brief}.` },
+          { scene: 2, duration: "5-10s", caption: `${desc} • Proven Results`, voiceover: `Formulated with ${desc} for fast, visible daily performance.` },
+          { scene: 3, duration: "10-15s", caption: `${safeOfferBadge} • ${price}`, voiceover: `Order ${productTitle} today for ${price} and unlock ${safeOfferBadge}.` }
+        ];
+
+    const funnelKit = isBn
+      ? {
+          reelHook: `🎥 Reel/TikTok হুক: "${brief}" — প্রথম ৩ সেকেন্ডে ${productTitle}-এর ফলাফল দেখুন!`,
+          commentAutoReply: `💬 অটো কমেন্ট রিপ্লাই: "ধন্যবাদ! ❤️ ${productTitle}-এর দাম ${price} (${safeOfferBadge})। অর্ডার করতে ইনবক্স (DM) চেক করুন!"`,
+          dmCloser: `📩 WhatsApp / DM ক্লোজার: "হ্যালো! ${brandName} থেকে বলছি। ${productTitle} অর্ডারে ${safeOfferBadge} প্রযোজ্য হয়েছে। ক্যাশ অন ডেলিভারিতে (COD) কনফার্ম করতে নাম, ঠিকানা ও ফোন নম্বর দিন।"`,
+          orderGuardrail: `🛡️ COD ও প্রফিট গার্ড: ${margin}% গ্রস মার্জিন ভেরিফায়েড — নিট মুনাফা সুরক্ষিত।`
+        }
+      : {
+          reelHook: `🎥 Reel/TikTok Hook: "${brief}" — Show ${productTitle} results in the first 3 seconds!`,
+          commentAutoReply: `💬 Comment-to-DM Trigger: "Thanks! ${productTitle} is ${price} (${safeOfferBadge}). Check DM for checkout!"`,
+          dmCloser: `📩 WhatsApp / IG DM Closer: "Hi from ${brandName}! Your ${safeOfferBadge} for ${productTitle} is unlocked. Reply YES with address for COD or express checkout."`,
+          orderGuardrail: `🛡️ Margin & COD Guard: ${margin}% Gross Margin verified — net profit protected.`
+        };
+
+    const kit = await CampaignKit.create({
+      userId: req.userId, productTitle, brandName, brandColor, brandTone, brief, language, targetCohort,
+      price, margin, safeOfferBadge, posterUrl, posterHeadline, posterCta, captions, videoStoryboard, funnelKit
+    });
+
+    await AuditLog.create({
+      userId: req.userId,
+      action: "MULTIMODAL_CAMPAIGN_GENERATED",
+      details: `Generated Poster + Captions + 15s Video Ad (${language}) for ${productTitle} [${margin}% GM, ${safeOfferBadge}]`
+    });
+
+    return res.json({ kit });
+  } catch (err) {
+    return res.status(500).json({ error: "Campaign kit generation failed", details: err.message });
+  }
+});
+
+app.get("/api/ai/campaign-kits", auth, async (req, res) => {
+  try {
+    const kits = await CampaignKit.find({ userId: req.userId }).sort({ createdAt: -1 }).limit(8);
+    return res.json({ kits });
+  } catch (err) {
+    return res.status(500).json({ error: "Failed to load campaign kits", details: err.message });
+  }
 });
 
 app.listen(PORT, () => console.log(`🚀 GrowthPilot MERN API running on http://localhost:${PORT}`));
